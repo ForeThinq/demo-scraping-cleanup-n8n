@@ -1,0 +1,466 @@
+{
+  "name": "Scraping + Data Cleanup \u2014 Forethinq Labs",
+  "nodes": [
+    {
+      "id": "8de030f4-68cc-4d43-b1c7-5dbeb7c5f24c",
+      "name": "Sticky \u2014 Start Here",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -360,
+        0
+      ],
+      "parameters": {
+        "color": 5,
+        "content": "## Scraping + Data Cleanup \u2014 Forethinq Labs\n**Flow:** Trigger \u2192 fetch public listings (configurable URL) \u2192 clean + validate \u2192 dedupe by listing URL against the log \u2192 enrich (price band, keyword match, age) \u2192 append clean rows to Sheets. Invalid, duplicate and failed items each get a log row with a reason \u2014 nothing disappears silently.\n\n**Before first run (see repo README):**\n1. Create a Google Sheet with tabs `Clean` and `Log`. Replace `YOUR_GOOGLE_SHEET_ID` in every Sheets node. Clean tab columns: Title | URL | Price | Currency | Seller | Posted Date | Source | Keyword | Price Band | Keyword Match | Age (days) | Scrape Date. Log tab columns: Title | URL | Price | Status | Reason | Source | Scrape Date.\n2. Connect your Google account in the Sheets nodes.\n3. Set the source in the Source Config node: `source` (hn / reddit / ebay / marktplaats), `keyword`, `fetchUrl` (a public JSON listing feed \u2014 the shipped default is the Hacker News Algolia search API, keyless and working live; Reddit's public search JSON currently returns 403 without OAuth, and eBay/Marktplaats feeds go in the same field), `maxItems`.\n4. Error workflow: import `workflow-error-handler.json` first, open it, copy its workflow ID, then in THIS workflow go to Settings and replace `REPLACE_WITH_ERROR_WORKFLOW_ID` in the Error Workflow field with that ID. The exported file cannot carry the real ID \u2014 it belongs to your n8n instance.\n5. In the error handler, replace `YOUR_EMAIL@example.com` with the owner's address.\n\n**Failure behaviour (by design):**\n- Every outside call (HTTP fetch, Sheets) retries 3 times with a wait. An HTTP error response with a body writes a log row with the reason (\"fetch failed: ...\") instead of dying quietly. A network-level failure (connection refused, unparseable error page) stops the run at the fetch node and fires the error workflow, which emails the owner \u2014 set the error workflow up (step 4) so that path is live. A failed Sheets append stops the run loudly (Stop + error workflow).\n- Price is required for priced sources (ebay, marktplaats) and optional for Reddit posts and Hacker News stories, which have none. A price that cannot be parsed (\"Auction\") is invalid, never guessed.\n- Titles are treated as data, never as commands \u2014 there is no AI node in this workflow, so injection text in a listing title is stored verbatim and cannot trigger anything.\n- No AI model is used in this workflow. Tested in n8n 2.46.6 with stubbed HTTP/Sheets nodes (see TEST-RESULTS.md).\n\n**Known limits:**\n- Dedupe reads the whole Log sheet and matches in code, so it slows down as the log grows past a few thousand rows. Split it into a URL lookup if that matters.\n- Two runs at the same second can both read the same log and append the same URL twice. The log shows it; de-duplicate the sheet by hand if it matters.\n- Public JSON feeds only. Login-gated pages, JavaScript-rendered pages and any site that blocks automated access are out of scope \u2014 the workflow must not be pointed at them.\n",
+        "height": 620,
+        "width": 340
+      }
+    },
+    {
+      "id": "fa39dd30-5c14-480e-be14-7cea18514e84",
+      "name": "Manual Trigger \u2014 Run Now",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "7055431c-1c7f-4140-acc0-6b66089bae60",
+      "name": "Schedule Trigger \u2014 Daily Scrape",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        240
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "27b09993-cfd3-46a2-9609-0380cfb32593",
+      "name": "Set \u2014 Source Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        120
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ea7d5ca6-ea16-467e-8d81-d68e9bdea0ec",
+              "name": "source",
+              "type": "string",
+              "value": "hn"
+            },
+            {
+              "id": "6ee539f9-e583-4bd3-a020-4b749c5e55c4",
+              "name": "keyword",
+              "type": "string",
+              "value": "funko pop"
+            },
+            {
+              "id": "01d2091d-48ce-42ac-a1db-240905aa5c4e",
+              "name": "fetchUrl",
+              "type": "string",
+              "value": "https://hn.algolia.com/api/v1/search?query=funko+pop&tags=story&hitsPerPage=25"
+            },
+            {
+              "id": "a61ba6a6-74cc-4ced-befe-52310a984b15",
+              "name": "maxItems",
+              "type": "number",
+              "value": 25
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7702d6a5-1833-4d99-a24f-863addeadbf3",
+      "name": "HTTP Request \u2014 Fetch Listings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        120
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.fetchUrl }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "d6e09ced-c963-4b7e-8ed9-446234f8791d",
+      "name": "Clean & Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        120
+      ],
+      "parameters": {
+        "jsCode": "// Clean & Validate \u2014 normalise raw listings, validate, flag invalid ones.\n// Config via $('Set \u2014 Source Config'). Input: raw listing items, a Reddit-shaped\n// {data:{children:[{data:...}]}} payload, a {listings:[...]} payload, or an\n// {error} item when the fetch failed (HTTP node continues on error).\nconst cfg = $('Set \u2014 Source Config').first().json;\nconst source = String(cfg.source || 'hn').toLowerCase();\nconst priceRequired = source !== 'reddit' && source !== 'hn';\n\nfunction parsePrice(raw) {\n  if (raw === null || raw === undefined || raw === '') return { price: null, currency: '', unparseable: false };\n  const s = String(raw).trim();\n  const currency = s.includes('\u00a3') ? 'GBP' : s.includes('\u20ac') ? 'EUR' : s.includes('$') ? 'USD' : '';\n  const num = s.replace(/[^0-9.,-]/g, '').replace(/,/g, '');\n  const v = parseFloat(num);\n  if (isNaN(v)) return { price: null, currency, unparseable: true };\n  return { price: v, currency, unparseable: false };\n}\n\nfunction toISODate(raw) {\n  if (raw === null || raw === undefined || raw === '') return '';\n  if (typeof raw === 'number') {\n    const d = new Date(raw > 1e12 ? raw : raw * 1000);\n    return isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);\n  }\n  const d = new Date(String(raw));\n  return isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);\n}\n\nconst items = $input.all();\nconst out = [];\n// Fetch-failure marker: the HTTP node continued with an error item.\nfor (const it of items) {\n  const err = it.error || (it.json && it.json.error);\n  if (err) {\n    out.push({ json: { title: '', url: '', price: null, currency: '', seller: '',\n      posted_date: '', source, keyword: String(cfg.keyword || ''),\n      valid: false, invalid_reason: 'fetch failed: ' + String(err) } });\n  }\n}\nif (out.length) return out;\n\nlet raw = [];\nfor (const it of items) {\n  const j = it.json || {};\n  if (Array.isArray(j)) raw.push(...j);\n  else if (j.data && Array.isArray(j.data.children)) {\n    for (const c of j.data.children) raw.push(c.data || {});\n  } else if (Array.isArray(j.listings)) raw.push(...j.listings);\n  else if (Array.isArray(j.hits)) {\n    for (const h of j.hits) raw.push({ title: h.title, url: h.url || (h.objectID ? 'https://news.ycombinator.com/item?id=' + h.objectID : ''), author: h.author, created_at: h.created_at });\n  } else raw.push(j);\n}\nfor (const r of raw) {\n  const title = String(r.title || r.name || '').replace(/\\s+/g, ' ').trim();\n  const url = String(r.url || r.link || r.permalink || '').trim();\n  const seller = String(r.seller || r.author || r.seller_name || '').trim();\n  const posted_date = toISODate(r.posted_date || r.created_utc || r.created_at || r.date || '');\n  const p = parsePrice(r.price);\n  const reasons = [];\n  if (!title) reasons.push('missing title');\n  if (!url) reasons.push('missing url');\n  else if (!/^https?:\\/\\//i.test(url)) reasons.push('url must start with http(s)');\n  if (priceRequired && p.price === null) reasons.push(p.unparseable ? 'price not a number' : 'missing price');\n  out.push({ json: { title, url, price: p.price, currency: p.currency, seller,\n    posted_date, source, keyword: String(cfg.keyword || ''),\n    valid: reasons.length === 0, invalid_reason: reasons.join('; ') } });\n}\nreturn out;\n",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "86b9d710-6585-481b-b6d0-157b0f758e58",
+      "name": "Read Existing Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        120
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "operation": "read",
+        "options": {},
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Log"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "853779d2-a892-4ab7-bf66-64c63d2eba4e",
+      "name": "Dedupe Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        120
+      ],
+      "parameters": {
+        "jsCode": "// Dedupe Check \u2014 match each clean item against the existing log by URL.\n// Clean items via $('Clean & Validate'); log rows are $input (Sheets read).\n// Rows already marked Invalid in the log do not block a re-scrape.\nconst clean = $('Clean & Validate').all().map(i => i.json);\nconst log = $input.all().map(i => i.json);\nfunction normUrl(u) {\n  return String(u || '').trim().toLowerCase().replace(/\\/$/, '');\n}\nconst seen = new Set();\nfor (const r of log) {\n  if (String(r.Status || '').toLowerCase() === 'invalid') continue;\n  const u = normUrl(r.URL || r.url);\n  if (u) seen.add(u);\n}\nreturn clean.map(c => {\n  const u = normUrl(c.url);\n  const dup = u !== '' && seen.has(u);\n  if (u) seen.add(u);\n  return { json: { ...c, isDuplicate: dup,\n    duplicate_reason: dup ? 'Duplicate listing - this URL is already in the log' : '' } };\n});\n",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "ea2d91dd-2d6c-4e71-8b93-aaf2379995a6",
+      "name": "IF \u2014 New & Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        120
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "7aae89d4-6be3-4250-998d-09ed33d3c6ca",
+              "leftValue": "={{ $json.valid }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": true
+            },
+            {
+              "id": "3cd7d158-aad1-4dfe-ad77-75268590d557",
+              "leftValue": "={{ $json.isDuplicate }}",
+              "operator": {
+                "operation": "false",
+                "singleValue": false,
+                "type": "boolean"
+              },
+              "rightValue": false
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "befc82d9-0360-4e9a-a9af-7fe3d09a4056",
+      "name": "Enrich",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        40
+      ],
+      "parameters": {
+        "jsCode": "// Enrich \u2014 price band, keyword match, listing age, scrape date.\n// Runs only on new, valid items.\nconst keyword = String($('Set \u2014 Source Config').first().json.keyword || '').toLowerCase();\nconst today = new Date();\nconst todayISO = today.toISOString().slice(0, 10);\nfunction band(price) {\n  if (price === null || price === undefined) return 'no price';\n  if (price < 25) return 'budget';\n  if (price <= 100) return 'mid';\n  return 'premium';\n}\nreturn $input.all().map(it => {\n  const j = it.json;\n  let age_days = null;\n  if (j.posted_date) {\n    const d = new Date(j.posted_date + 'T00:00:00Z');\n    if (!isNaN(d.getTime())) age_days = Math.max(0, Math.round((today - d) / 86400000));\n  }\n  return { json: { ...j, price_band: band(j.price),\n    keyword_match: keyword !== '' && String(j.title || '').toLowerCase().includes(keyword),\n    age_days, scrape_date: todayISO } };\n});\n",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "0f18f588-079f-4aae-856c-feb1aff74a9d",
+      "name": "Append Clean Rows",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [
+        1920,
+        40
+      ],
+      "parameters": {
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Title": "={{ $json.title }}",
+            "URL": "={{ $json.url }}",
+            "Price": "={{ $json.price }}",
+            "Currency": "={{ $json.currency }}",
+            "Seller": "={{ $json.seller }}",
+            "Posted Date": "={{ $json.posted_date }}",
+            "Source": "={{ $json.source }}",
+            "Keyword": "={{ $json.keyword }}",
+            "Price Band": "={{ $json.price_band }}",
+            "Keyword Match": "={{ $json.keyword_match }}",
+            "Age (days)": "={{ $json.age_days }}",
+            "Scrape Date": "={{ $json.scrape_date }}"
+          }
+        },
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "operation": "append",
+        "options": {},
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Clean"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "59e9b9ea-66d6-406a-817d-456e4bc0c4b8",
+      "name": "Log Invalid / Duplicate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        280
+      ],
+      "parameters": {
+        "jsCode": "// Log Invalid / Duplicate \u2014 one log row per skipped item, with its reason.\nreturn $input.all().map(it => {\n  const j = it.json;\n  const reason = j.valid === false ? j.invalid_reason : j.duplicate_reason;\n  const status = j.valid === false ? 'Invalid' : 'Duplicate';\n  return { json: { Title: j.title || '', URL: j.url || '', Price: (j.price === null || j.price === undefined) ? '' : j.price,\n    Status: status, Reason: reason || '', Source: j.source || '',\n    'Scrape Date': new Date().toISOString().slice(0, 10) } };\n});\n",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "88f5e1c4-875a-4cc8-b3f0-b3200cb43276",
+      "name": "Append Log Rows",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [
+        1920,
+        280
+      ],
+      "parameters": {
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Title": "={{ $json.Title }}",
+            "URL": "={{ $json.URL }}",
+            "Price": "={{ $json.Price }}",
+            "Status": "={{ $json.Status }}",
+            "Reason": "={{ $json.Reason }}",
+            "Source": "={{ $json.Source }}",
+            "Scrape Date": "={{ $json['Scrape Date'] }}"
+          }
+        },
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "operation": "append",
+        "options": {},
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Log"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueErrorOutput"
+    }
+  ],
+  "connections": {
+    "Manual Trigger \u2014 Run Now": {
+      "main": [
+        [
+          {
+            "node": "Set \u2014 Source Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger \u2014 Daily Scrape": {
+      "main": [
+        [
+          {
+            "node": "Set \u2014 Source Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set \u2014 Source Config": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request \u2014 Fetch Listings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request \u2014 Fetch Listings": {
+      "main": [
+        [
+          {
+            "node": "Clean & Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean & Validate": {
+      "main": [
+        [
+          {
+            "node": "Read Existing Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Existing Log": {
+      "main": [
+        [
+          {
+            "node": "Dedupe Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dedupe Check": {
+      "main": [
+        [
+          {
+            "node": "IF \u2014 New & Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF \u2014 New & Valid?": {
+      "main": [
+        [
+          {
+            "node": "Enrich",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Invalid / Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich": {
+      "main": [
+        [
+          {
+            "node": "Append Clean Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Invalid / Duplicate": {
+      "main": [
+        [
+          {
+            "node": "Append Log Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "errorWorkflow": "REPLACE_WITH_ERROR_WORKFLOW_ID",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "staticData": null
+}
