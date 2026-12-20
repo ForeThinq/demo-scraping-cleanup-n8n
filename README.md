@@ -85,7 +85,7 @@ n8n 2.46.6 · Google Sheets · Gmail · public JSON feeds (Hacker News Algolia b
 | `workflow-error-handler.json` | Error handler (3 nodes) |
 | `test_logic.js` | Unit tests mirroring the workflow logic (27 assertions) |
 | `run_stub.py` | In-n8n stub-run driver |
-| `TEST-RESULTS.md` | Unit results + the in-n8n stub run record + Rio's review |
+| `TEST-RESULTS.md` | Unit results + the in-n8n stub run record |
 | `sample-reddit-listings.json` | Sample Reddit search payload |
 | `sample-ebay-listings.json` | Sample eBay listings payload |
 | `sample-marktplaats-listings.json` | Sample Marktplaats listings payload |
