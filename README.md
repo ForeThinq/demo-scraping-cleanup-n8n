@@ -81,15 +81,11 @@ n8n 2.46.6 · Google Sheets · Gmail · public JSON feeds (Hacker News Algolia b
 
 | File | What it is |
 | --- | --- |
-| `PLAN.md` | Problem, scope, design (node list) |
 | `workflow-scrape-clean.json` | Main workflow (13 nodes) |
 | `workflow-error-handler.json` | Error handler (3 nodes) |
-| `build_workflows.py` | Generator that builds the two workflow JSONs |
 | `test_logic.js` | Unit tests mirroring the workflow logic (27 assertions) |
 | `run_stub.py` | In-n8n stub-run driver |
 | `TEST-RESULTS.md` | Unit results + the in-n8n stub run record + Rio's review |
-| `rio-review-2026-11-13.log` | Raw log, Rio's independent review re-run |
-| `stub-runs-2026-11-13.log` | Raw log, in-n8n stub run |
 | `sample-reddit-listings.json` | Sample Reddit search payload |
 | `sample-ebay-listings.json` | Sample eBay listings payload |
 | `sample-marktplaats-listings.json` | Sample Marktplaats listings payload |
@@ -103,7 +99,7 @@ n8n 2.46.6 · Google Sheets · Gmail · public JSON feeds (Hacker News Algolia b
 
 - **Tested live:** the real HTTP node against the Hacker News Algolia search API (5 real stories cleaned and enriched end to end); the Reddit 403 (recorded, see TEST-RESULTS.md); unit tests on the real logic (27/27).
 - **Tested with stubbed nodes:** the HTTP fetch for Reddit/eBay/Marktplaats sample payloads, the Google Sheets read/append nodes, and the Gmail alert node (Code passthrough stubs).
-- **Still needs a live test:** a real Google Sheet (append + read with real credentials); a real Gmail alert; a Reddit fetch with OAuth; an eBay/Marktplaats feed pointed at a real listing source; Akshay's local n8n import and run.
+- **Still needs a live test:** a real Google Sheet (append + read with real credentials); a real Gmail alert; a Reddit fetch with OAuth; an eBay/Marktplaats feed pointed at a real listing source; a local n8n import and run.
 
 ## Known limits
 
@@ -113,3 +109,7 @@ n8n 2.46.6 · Google Sheets · Gmail · public JSON feeds (Hacker News Algolia b
 - An empty fetch leaves no trace — a run that returns zero listings appends nothing and logs nothing.
 - A network-level fetch failure stops the run at the fetch node; the owner is alerted only if the error workflow is linked (setup step 4).
 - Prices are parsed from text ($, £, €); a price the parser cannot read is invalid, never guessed.
+
+---
+
+Built by [Forethinq Labs](https://github.com/ForeThinq). Want this for your business? 📧 forethinq@gmail.com
